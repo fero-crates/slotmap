@@ -1,0 +1,168 @@
+use std::ops::{Index, IndexMut};
+
+use crate::{Key, SlotMap};
+
+/// A [`SlotMap`] with all values in one slice.
+///
+/// Iteration is as fast as over a `Vec`. Lookups take one more step, and removing a value moves
+/// the last one into the gap, so the order of the values changes.
+#[derive(Clone, Debug)]
+pub struct DenseSlotMap<T> {
+    /// Position of each value.
+    pub(crate) places: SlotMap<u32>,
+    pub(crate) keys: Vec<Key>,
+    pub(crate) values: Vec<T>,
+}
+
+impl<T> DenseSlotMap<T> {
+    /// Creates an empty map.
+    pub fn new() -> DenseSlotMap<T> {
+        DenseSlotMap {
+            places: SlotMap::new(),
+            keys: Vec::new(),
+            values: Vec::new(),
+        }
+    }
+
+    /// Creates an empty map with room for `n` values.
+    pub fn with_capacity(n: usize) -> DenseSlotMap<T> {
+        DenseSlotMap {
+            places: SlotMap::with_capacity(n),
+            keys: Vec::with_capacity(n),
+            values: Vec::with_capacity(n),
+        }
+    }
+
+    /// Number of values.
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Whether the map has no values.
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    /// Adds a value at the end and returns its key.
+    pub fn insert(&mut self, value: T) -> Key {
+        self.insert_with_key(|_| value)
+    }
+
+    /// Adds a value which wants to know its own key.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the map already has `u32::MAX` slots.
+    pub fn insert_with_key(&mut self, make: impl FnOnce(Key) -> T) -> Key {
+        let key = self.places.insert(self.values.len() as u32);
+        self.values.push(make(key));
+        self.keys.push(key);
+        key
+    }
+
+    /// Takes a value out and moves the last one to its place.
+    pub fn remove(&mut self, key: Key) -> Option<T> {
+        let at = self.places.remove(key)? as usize;
+        self.keys.swap_remove(at);
+        let value = self.values.swap_remove(at);
+        if let Some(moved) = self.keys.get(at) {
+            self.places[*moved] = at as u32;
+        }
+        Some(value)
+    }
+
+    /// Whether the key still has a value.
+    pub fn contains_key(&self, key: Key) -> bool {
+        self.places.contains_key(key)
+    }
+
+    /// The value of a key.
+    #[inline]
+    pub fn get(&self, key: Key) -> Option<&T> {
+        let at = *self.places.get(key)?;
+        self.values.get(at as usize)
+    }
+
+    /// The value of a key, to change it.
+    #[inline]
+    pub fn get_mut(&mut self, key: Key) -> Option<&mut T> {
+        let at = *self.places.get(key)?;
+        self.values.get_mut(at as usize)
+    }
+
+    /// Where the value of a key is in [`DenseSlotMap::values`]. Removing any value may change it.
+    pub fn position(&self, key: Key) -> Option<usize> {
+        self.places.get(key).map(|at| *at as usize)
+    }
+
+    /// All keys, in the order of the values.
+    pub fn keys(&self) -> &[Key] {
+        &self.keys
+    }
+
+    /// All values.
+    pub fn values(&self) -> &[T] {
+        &self.values
+    }
+
+    /// All values, to change them.
+    pub fn values_mut(&mut self) -> &mut [T] {
+        &mut self.values
+    }
+
+    /// Visits all keys and values.
+    pub fn iter(&self) -> impl Iterator<Item = (Key, &T)> {
+        self.keys.iter().copied().zip(self.values.iter())
+    }
+
+    /// Visits all keys and values to change the values.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (Key, &mut T)> {
+        self.keys.iter().copied().zip(self.values.iter_mut())
+    }
+
+    /// Removes all values for which `keep` returns false.
+    pub fn retain(&mut self, mut keep: impl FnMut(Key, &mut T) -> bool) {
+        let mut i = 0;
+        while i < self.values.len() {
+            let key = self.keys[i];
+            if keep(key, &mut self.values[i]) {
+                i += 1;
+            } else {
+                // The last value takes this place and is asked next.
+                self.remove(key);
+            }
+        }
+    }
+
+    /// Removes all values. Their keys stay invalid.
+    pub fn clear(&mut self) {
+        self.places.clear();
+        self.keys.clear();
+        self.values.clear();
+    }
+}
+
+impl<T> Default for DenseSlotMap<T> {
+    fn default() -> DenseSlotMap<T> {
+        DenseSlotMap::new()
+    }
+}
+
+impl<T> Index<Key> for DenseSlotMap<T> {
+    type Output = T;
+
+    /// # Panics
+    ///
+    /// Panics if the key has no value.
+    #[inline]
+    fn index(&self, key: Key) -> &T {
+        self.get(key).expect("the key has no value")
+    }
+}
+
+impl<T> IndexMut<Key> for DenseSlotMap<T> {
+    #[inline]
+    fn index_mut(&mut self, key: Key) -> &mut T {
+        self.get_mut(key).expect("the key has no value")
+    }
+}

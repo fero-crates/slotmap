@@ -1,0 +1,101 @@
+//! Saved maps keep the generation of every slot, free ones included, so that keys saved elsewhere
+//! still find the right value and removed ones still find nothing.
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+use crate::{DenseSlotMap, Key, SecondaryMap, SlotMap, map::Slot};
+
+impl Serialize for Key {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        (self.index, self.version).serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Key {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Key, D::Error> {
+        let (index, version) = <(u32, u32)>::deserialize(d)?;
+        Ok(Key { index, version })
+    }
+}
+
+impl<T: Serialize> Serialize for SlotMap<T> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let slots: Vec<(u32, Option<&T>)> = self
+            .slots
+            .iter()
+            .map(|x| (x.version, x.value.as_ref()))
+            .collect();
+        slots.serialize(s)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for SlotMap<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<SlotMap<T>, D::Error> {
+        let slots = <Vec<(u32, Option<T>)>>::deserialize(d)?;
+        let mut m = SlotMap::with_capacity(slots.len());
+        for (i, (version, value)) in slots.into_iter().enumerate() {
+            let used = value.is_some();
+            // A worn out slot is the only empty one with an odd version.
+            if used != (version & 1 == 1) && version != u32::MAX {
+                return Err(<D::Error as Error>::custom(
+                    "slot version does not match its value",
+                ));
+            }
+            if used {
+                m.len += 1;
+            } else if version != u32::MAX {
+                m.free.push(i as u32);
+            }
+            m.slots.push(Slot { version, value });
+        }
+        Ok(m)
+    }
+}
+
+impl<T: Serialize> Serialize for DenseSlotMap<T> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        (&self.places, &self.values).serialize(s)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for DenseSlotMap<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<DenseSlotMap<T>, D::Error> {
+        let (places, values) = <(SlotMap<u32>, Vec<T>)>::deserialize(d)?;
+        let mut keys = vec![Key::NULL; values.len()];
+        for (key, at) in places.iter() {
+            match keys.get_mut(*at as usize) {
+                Some(k) if k.is_null() => *k = key,
+                _ => {
+                    return Err(<D::Error as Error>::custom(
+                        "two keys share a value or have none",
+                    ));
+                }
+            }
+        }
+        if places.len() != values.len() {
+            return Err(<D::Error as Error>::custom("a value has no key"));
+        }
+        Ok(DenseSlotMap {
+            places,
+            keys,
+            values,
+        })
+    }
+}
+
+impl<T: Serialize> Serialize for SecondaryMap<T> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let list: Vec<(Key, &T)> = self.iter().collect();
+        list.serialize(s)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for SecondaryMap<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<SecondaryMap<T>, D::Error> {
+        let mut m = SecondaryMap::new();
+        for (key, value) in <Vec<(Key, T)>>::deserialize(d)? {
+            m.insert(key, value);
+        }
+        Ok(m)
+    }
+}

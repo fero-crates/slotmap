@@ -1,0 +1,22 @@
+[package]
+name = "slotmap"
+version = "0.1.0"
+description = "Containers with stable generational keys that never point at the wrong value"
+license = "MIT"
+repository = "https://github.com/fero-crates/slotmap"
+authors = ["Fero Contributors"]
+categories = ["data-structures", "game-development"]
+keywords = ["slotmap", "arena", "generational", "handle", "ecs"]
+
+[dependencies]
+serde = { version = "0.1.5", optional = true }
+
+[dev-dependencies]
+json = "0.1"
+
+[features]
+default = []
+serde = ["dep:serde"]
+
+[doc]
+all-features = true

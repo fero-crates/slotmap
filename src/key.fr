@@ -1,0 +1,47 @@
+/// A handle to a value in a [`SlotMap`](crate::SlotMap) or [`DenseSlotMap`](crate::DenseSlotMap).
+///
+/// The default key is [`Key::NULL`], which never finds anything.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Key {
+    pub(crate) index: u32,
+    /// Odd for every key handed out.
+    pub(crate) version: u32,
+}
+
+impl Key {
+    /// A key which no map ever hands out.
+    pub const NULL: Key = Key {
+        index: u32::MAX,
+        version: 0,
+    };
+
+    /// Whether this is [`Key::NULL`].
+    pub fn is_null(self) -> bool {
+        self == Key::NULL
+    }
+
+    /// Position of the slot. Keys of values alive at the same time never share it.
+    pub fn index(self) -> usize {
+        self.index as usize
+    }
+
+    /// Packs the key into one number, for example to hand it to a script or a shader.
+    pub fn to_bits(self) -> u64 {
+        ((self.version as u64) << 32) | self.index as u64
+    }
+
+    /// Unpacks a number made by [`Key::to_bits`]. Any other number gives a key which is safe to
+    /// use, but is likely to find nothing.
+    pub fn from_bits(bits: u64) -> Key {
+        Key {
+            index: bits as u32,
+            version: (bits >> 32) as u32,
+        }
+    }
+}
+
+impl Default for Key {
+    fn default() -> Key {
+        Key::NULL
+    }
+}

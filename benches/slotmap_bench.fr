@@ -1,0 +1,47 @@
+//! Benchmarks of the hot paths: churn, lookup and iteration.
+
+use slotmap::{DenseSlotMap, Key, SlotMap};
+
+#[bench]
+fn slotmap_insert_remove_1000(b: &mut std::bench::Bencher) {
+    let mut m = SlotMap::new();
+    b.iter(|| {
+        let keys: Vec<Key> = (0..1000).map(|i| m.insert(i)).collect();
+        for k in keys {
+            std::bench::black_box(m.remove(k));
+        }
+    });
+}
+
+#[bench]
+fn slotmap_get_1000(b: &mut std::bench::Bencher) {
+    let mut m = SlotMap::new();
+    let keys: Vec<Key> = (0..1000u64).map(|i| m.insert(i)).collect();
+    b.iter(|| {
+        let mut sum = 0;
+        for k in &keys {
+            sum += m[*k];
+        }
+        std::bench::black_box(sum)
+    });
+}
+
+#[bench]
+fn slotmap_iterate_1000_of_4000(b: &mut std::bench::Bencher) {
+    let mut m = SlotMap::new();
+    for i in 0..4000u64 {
+        m.insert(i);
+    }
+    m.retain(|_, v| *v % 4 == 0);
+    b.iter(|| std::bench::black_box(m.values().sum::<u64>()));
+}
+
+#[bench]
+fn dense_iterate_1000_of_4000(b: &mut std::bench::Bencher) {
+    let mut m = DenseSlotMap::new();
+    for i in 0..4000u64 {
+        m.insert(i);
+    }
+    m.retain(|_, v| *v % 4 == 0);
+    b.iter(|| std::bench::black_box(m.values().iter().sum::<u64>()));
+}

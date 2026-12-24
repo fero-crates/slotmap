@@ -1,0 +1,170 @@
+//! Tests of all maps through the public interface.
+
+use std::collections::HashMap;
+
+use slotmap::{DenseSlotMap, Key, SecondaryMap, SlotMap};
+
+#[test]
+fn old_keys_find_nothing() {
+    let mut m = SlotMap::new();
+    let a = m.insert("a");
+    assert_eq!(m.remove(a), Some("a"));
+    let b = m.insert("b");
+    assert_eq!(a.index(), b.index());
+    assert_ne!(a, b);
+    assert_eq!(m.get(a), None);
+    assert_eq!(m.get_mut(a), None);
+    assert_eq!(m.remove(a), None);
+    assert_eq!(m[b], "b");
+    assert_eq!(m.key_at(b.index()), Some(b));
+    assert_eq!(m.key_at(9), None);
+}
+
+#[test]
+fn foreign_keys_are_harmless() {
+    let mut m: SlotMap<i32> = SlotMap::new();
+    let k = m.insert(1);
+    m.remove(k);
+    for key in [
+        Key::NULL,
+        Key::default(),
+        Key::from_bits(0),
+        Key::from_bits(2 << 32),
+        Key::from_bits(u64::MAX),
+    ] {
+        assert_eq!(m.get(key), None);
+        assert_eq!(m.remove(key), None);
+    }
+    assert_eq!(Key::from_bits(k.to_bits()), k);
+    assert!(m.is_empty());
+}
+
+#[test]
+fn retain_and_clear() {
+    let mut m = SlotMap::new();
+    let keys: Vec<Key> = (0..10).map(|i| m.insert(i)).collect();
+    m.retain(|_, v| {
+        *v += 1;
+        *v % 2 == 0
+    });
+    assert_eq!(m.values().copied().collect::<Vec<i32>>(), [2, 4, 6, 8, 10]);
+    assert_eq!(m.keys().next(), Some(keys[1]));
+    m.clear();
+    assert_eq!(m.len(), 0);
+    m.insert(7);
+    assert!(keys.iter().all(|k| !m.contains_key(*k)));
+}
+
+#[test]
+fn dense_values_stay_together() {
+    let mut m = DenseSlotMap::new();
+    let a = m.insert(1);
+    let b = m.insert(2);
+    let c = m.insert(3);
+    assert_eq!(m.remove(a), Some(1));
+    assert_eq!(m.values(), [3, 2]);
+    assert_eq!(m.keys(), [c, b]);
+    assert_eq!(m.position(c), Some(0));
+    m[c] = 30;
+    assert_eq!(m[c], 30);
+    assert_eq!(m.remove(b), Some(2));
+    assert_eq!(m.remove(c), Some(30));
+    assert!(m.is_empty());
+}
+
+#[test]
+fn secondary_prefers_newer_keys() {
+    let mut m = SlotMap::new();
+    let mut s = SecondaryMap::new();
+    let old = m.insert(());
+    assert_eq!(s.insert(old, 1), None);
+    assert_eq!(s.insert(old, 2), Some(1));
+    m.remove(old);
+    let new = m.insert(());
+    assert_eq!(s.get(new), None);
+    assert_eq!(s.insert(new, 3), None);
+    assert_eq!(s.insert(old, 4), None);
+    assert_eq!(s[new], 3);
+    assert_eq!(s.len(), 1);
+    assert_eq!(s.insert(Key::NULL, 5), None);
+    assert_eq!(s.remove(old), None);
+    assert_eq!(s.remove(new), Some(3));
+    assert!(s.is_empty());
+}
+
+/// Long random runs against the obvious implementation.
+#[test]
+fn behaves_like_a_hash_map() {
+    let mut seed = 1u64;
+    let mut next = |n: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) % n
+    };
+    let mut slots = SlotMap::new();
+    let mut dense = DenseSlotMap::new();
+    let mut model: HashMap<Key, u64> = HashMap::new();
+    let mut all: Vec<Key> = Vec::new();
+    for i in 0..20_000u64 {
+        if next(5) < 3 {
+            let key = slots.insert(i);
+            assert_eq!(dense.insert(i), key);
+            assert!(model.insert(key, i).is_none());
+            all.push(key);
+        } else if !all.is_empty() {
+            let key = all[next(all.len() as u64) as usize];
+            let gone = model.remove(&key);
+            assert_eq!(slots.remove(key), gone);
+            assert_eq!(dense.remove(key), gone);
+        }
+        assert_eq!(slots.len(), model.len());
+        assert_eq!(dense.len(), model.len());
+    }
+    for key in all {
+        assert_eq!(slots.get(key), model.get(&key));
+        assert_eq!(dense.get(key), model.get(&key));
+    }
+    assert_eq!(slots.iter().count(), model.len());
+    assert!(dense.iter().all(|(k, v)| model[&k] == *v));
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn keys_survive_a_save() {
+    let mut m = SlotMap::new();
+    let mut d = DenseSlotMap::new();
+    let mut s = SecondaryMap::new();
+    let mut keys: Vec<Key> = Vec::new();
+    for i in 0..6 {
+        let k = m.insert(i);
+        d.insert(i);
+        s.insert(k, i);
+        keys.push(k);
+    }
+    m.remove(keys[2]);
+    d.remove(keys[2]);
+    let text = json::to_string(&(&m, &d, &s, &keys)).unwrap();
+    let (mut m2, mut d2, s2, keys2): (
+        SlotMap<i32>,
+        DenseSlotMap<i32>,
+        SecondaryMap<i32>,
+        Vec<Key>,
+    ) = json::from_str(&text).unwrap();
+    assert_eq!(keys2, keys);
+    for k in &keys {
+        assert_eq!(m2.get(*k), m.get(*k));
+        assert_eq!(d2.get(*k), d.get(*k));
+        assert_eq!(s2.get(*k), s.get(*k));
+    }
+    assert_eq!(m2.insert(9), m.insert(9));
+    assert_eq!(d2.insert(9), d.insert(9));
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn damaged_saves_are_refused() {
+    assert!(json::from_str::<SlotMap<i32>>("[[2, 5]]").is_err());
+    assert!(json::from_str::<SlotMap<i32>>("[[1, null]]").is_err());
+    assert!(json::from_str::<DenseSlotMap<i32>>("[[[1, 4]], [5]]").is_err());
+    assert!(json::from_str::<DenseSlotMap<i32>>("[[[1, 0], [1, 0]], [5, 6]]").is_err());
+    assert!(json::from_str::<DenseSlotMap<i32>>("[[[1, 0]], [5, 6]]").is_err());
+}
