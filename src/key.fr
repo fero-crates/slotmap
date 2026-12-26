@@ -26,12 +26,34 @@ impl Key {
     }
 
     /// Packs the key into one number, for example to hand it to a script or a shader.
+    ///
+    /// # Examples
+    ///
+    /// ```fero
+    /// use slotmap::{Key, SlotMap};
+    ///
+    /// let mut map = SlotMap::new();
+    /// let key = map.insert("player");
+    /// let bits = key.to_bits();
+    /// assert_eq!(Key::from_bits(bits), key);
+    /// ```
     pub fn to_bits(self) -> u64 {
         ((self.version as u64) << 32) | self.index as u64
     }
 
     /// Unpacks a number made by [`Key::to_bits`]. Any other number gives a key which is safe to
     /// use, but is likely to find nothing.
+    ///
+    /// # Examples
+    ///
+    /// ```fero
+    /// use slotmap::{Key, SlotMap};
+    ///
+    /// let mut map = SlotMap::new();
+    /// let key = map.insert(42);
+    /// let restored = Key::from_bits(key.to_bits());
+    /// assert_eq!(map.get(restored), Some(&42));
+    /// ```
     pub fn from_bits(bits: u64) -> Key {
         Key {
             index: bits as u32,

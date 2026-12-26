@@ -167,4 +167,75 @@ fn damaged_saves_are_refused() {
     assert!(json::from_str::<DenseSlotMap<i32>>("[[[1, 4]], [5]]").is_err());
     assert!(json::from_str::<DenseSlotMap<i32>>("[[[1, 0], [1, 0]], [5, 6]]").is_err());
     assert!(json::from_str::<DenseSlotMap<i32>>("[[[1, 0]], [5, 6]]").is_err());
+    // Reject absurd sparse key indices that would otherwise trigger OOM allocation
+    assert!(json::from_str::<SecondaryMap<i32>>("[[[4294967294, 1], 5]]").is_err());
+}
+
+#[test]
+fn insert_with_key_is_panic_safe() {
+    let mut slots = SlotMap::new();
+    let k1 = slots.insert(1);
+    assert_eq!(slots.remove(k1), Some(1));
+
+    let res = std::panic::catch_unwind(|| {
+        slots.insert_with_key(|_| -> i32 { panic!("abort slot insert") });
+    });
+    assert!(res.is_err());
+    assert!(slots.is_empty());
+    let k2 = slots.insert(2);
+    assert_eq!(k2.index(), k1.index());
+    assert_eq!(slots.get(k2), Some(&2));
+
+    let mut dense = DenseSlotMap::new();
+    let d1 = dense.insert(10);
+    let mut leaked_key = Key::NULL;
+    let res_dense = std::panic::catch_unwind(|| {
+        dense.insert_with_key(|k| -> i32 {
+            leaked_key = k;
+            panic!("abort dense insert");
+        });
+    });
+    assert!(res_dense.is_err());
+    assert_eq!(dense.len(), 1);
+    assert_eq!(dense.get(leaked_key), None);
+    assert_eq!(dense.remove(leaked_key), None);
+    assert_eq!(dense.get(d1), Some(&10));
+
+    let d2 = dense.insert(20);
+    assert_eq!(d2, leaked_key);
+    assert_eq!(dense.len(), 2);
+    assert_eq!(dense.remove(d1), Some(10));
+    assert_eq!(dense.remove(d2), Some(20));
+    assert!(dense.is_empty());
+}
+
+#[test]
+fn capacity_reserve_and_secondary_iterators() {
+    let mut slots: SlotMap<i32> = SlotMap::with_capacity(8);
+    assert!(slots.capacity() >= 8);
+    slots.reserve(16);
+    assert!(slots.capacity() >= 16);
+
+    let mut dense: DenseSlotMap<i32> = DenseSlotMap::with_capacity(8);
+    assert!(dense.capacity() >= 8);
+    dense.reserve(16);
+    assert!(dense.capacity() >= 16);
+
+    let k1 = slots.insert(1);
+    let k2 = slots.insert(2);
+    let mut sec: SecondaryMap<i32> = SecondaryMap::with_capacity(8);
+    assert!(sec.capacity() >= 8);
+    sec.reserve(16);
+    assert!(sec.capacity() >= 16);
+
+    sec.insert(k1, 10);
+    sec.insert(k2, 20);
+    for (_, v) in sec.iter_mut() {
+        *v += 1;
+    }
+    for v in sec.values_mut() {
+        *v *= 2;
+    }
+    assert_eq!(sec.keys().collect::<Vec<Key>>(), vec![k1, k2]);
+    assert_eq!(sec.values().copied().collect::<Vec<i32>>(), vec![22, 42]);
 }

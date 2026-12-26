@@ -1,6 +1,6 @@
 [package]
 name = "slotmap"
-version = "0.1.0"
+version = "0.1.1"
 description = "Containers with stable generational keys that never point at the wrong value"
 license = "MIT"
 repository = "https://github.com/fero-crates/slotmap"

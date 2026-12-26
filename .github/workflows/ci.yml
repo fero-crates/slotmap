@@ -37,7 +37,9 @@ jobs:
         run: fero fmt --check
 
       - name: Lint
-        run: fero check --all-targets --all-features -D warnings
+        run: |
+          fero check --all-targets -D warnings
+          fero check --all-targets --all-features -D warnings
 
       - name: Test
         run: |

@@ -33,6 +33,24 @@ impl<T> SecondaryMap<T> {
         }
     }
 
+    /// Creates an empty map with room for `n` slots.
+    pub fn with_capacity(n: usize) -> SecondaryMap<T> {
+        SecondaryMap {
+            slots: Vec::with_capacity(n),
+            len: 0,
+        }
+    }
+
+    /// Number of slots the map can hold without reallocating.
+    pub fn capacity(&self) -> usize {
+        self.slots.capacity()
+    }
+
+    /// Reserves room for at least `additional` more slots without reallocating.
+    pub fn reserve(&mut self, additional: usize) {
+        self.slots.reserve(additional);
+    }
+
     /// Number of values.
     pub fn len(&self) -> usize {
         self.len
@@ -107,6 +125,33 @@ impl<T> SecondaryMap<T> {
         })
     }
 
+    /// Visits all keys and values to change the values.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (Key, &mut T)> {
+        self.slots.iter_mut().enumerate().filter_map(|(i, s)| {
+            s.as_mut().map(|(version, v)| {
+                let (index, version) = (i as u32, *version);
+                (Key { index, version }, v)
+            })
+        })
+    }
+
+    /// Visits all keys.
+    pub fn keys(&self) -> impl Iterator<Item = Key> {
+        self.iter().map(|(k, _)| k)
+    }
+
+    /// Visits all values.
+    pub fn values(&self) -> impl Iterator<Item = &T> {
+        self.slots.iter().filter_map(|s| s.as_ref().map(|(_, v)| v))
+    }
+
+    /// Visits all values to change them.
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.slots
+            .iter_mut()
+            .filter_map(|s| s.as_mut().map(|(_, v)| v))
+    }
+
     /// Removes all values for which `keep` returns false.
     pub fn retain(&mut self, mut keep: impl FnMut(Key, &mut T) -> bool) {
         for (i, slot) in self.slots.iter_mut().enumerate() {
@@ -150,6 +195,9 @@ impl<T> Index<Key> for SecondaryMap<T> {
 }
 
 impl<T> IndexMut<Key> for SecondaryMap<T> {
+    /// # Panics
+    ///
+    /// Panics if the key has no value.
     #[inline]
     fn index_mut(&mut self, key: Key) -> &mut T {
         self.get_mut(key).expect("the key has no value")

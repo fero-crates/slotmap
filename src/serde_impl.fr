@@ -90,10 +90,34 @@ impl<T: Serialize> Serialize for SecondaryMap<T> {
     }
 }
 
+const MAX_SECONDARY_SPARSE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_SECONDARY_SPARSE_SLOTS: usize = 1 << 20;
+
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for SecondaryMap<T> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<SecondaryMap<T>, D::Error> {
-        let mut m = SecondaryMap::new();
-        for (key, value) in <Vec<(Key, T)>>::deserialize(d)? {
+        let entries = <Vec<(Key, T)>>::deserialize(d)?;
+        let slot_size = std::mem::size_of::<Option<(u32, T)>>().max(1);
+        let sparse_budget =
+            (MAX_SECONDARY_SPARSE_BYTES / slot_size).min(MAX_SECONDARY_SPARSE_SLOTS);
+        let max_slots = entries.len().saturating_add(sparse_budget);
+        let mut needed_len = 0usize;
+        for (key, _) in &entries {
+            if key.version & 1 == 0 {
+                continue;
+            }
+            let idx = key.index();
+            if idx >= max_slots {
+                return Err(<D::Error as Error>::custom(
+                    "secondary map key index exceeds deserialization limit",
+                ));
+            }
+            let end = idx.saturating_add(1);
+            if end > needed_len {
+                needed_len = end;
+            }
+        }
+        let mut m = SecondaryMap::with_capacity(needed_len);
+        for (key, value) in entries {
             m.insert(key, value);
         }
         Ok(m)

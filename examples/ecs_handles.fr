@@ -1,0 +1,42 @@
+//! Example: generational entity handles with `SlotMap`, `DenseSlotMap`, and `SecondaryMap`.
+
+use slotmap::{DenseSlotMap, Key, SecondaryMap, SlotMap};
+
+struct Unit {
+    id: Key,
+    name: &'static str,
+}
+
+fn main() {
+    // Stable handles for game entities
+    let mut units = SlotMap::new();
+    let scout = units.insert_with_key(|id| Unit { id, name: "scout" });
+    let tank = units.insert_with_key(|id| Unit { id, name: "tank" });
+
+    // Optional per-entity component stored in a SecondaryMap
+    let mut health = SecondaryMap::with_capacity(8);
+    health.insert(scout, 40);
+    health.insert(tank, 150);
+
+    // Hot numeric data stored contiguously in a DenseSlotMap for fast iteration
+    let mut particles = DenseSlotMap::new();
+    let p1 = particles.insert((0.0f32, 1.0f32));
+    let p2 = particles.insert((2.0f32, 3.0f32));
+    let _ = particles.insert((4.0f32, 5.0f32));
+
+    // Remove scout and reuse its slot for medic: old handle stays invalid
+    units.remove(scout);
+    let medic = units.insert_with_key(|id| Unit { id, name: "medic" });
+    health.insert(medic, 75);
+
+    println!("Old scout handle valid? {}", units.contains_key(scout));
+    for (id, unit) in units.iter() {
+        let hp = health.get(id).map_or(0, |h| *h);
+        println!("Unit {:?} ({}): {} HP", unit.id.to_bits(), unit.name, hp);
+    }
+
+    // Remove p1 (swap-removes last particle into its place)
+    particles.remove(p1);
+    println!("Active particles ({}): {:?}", particles.len(), particles.values());
+    println!("Particle p2 still at {:?}", particles.get(p2));
+}
